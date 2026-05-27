@@ -97,3 +97,7 @@ def save_message(chat_id: str, role: str, content: str, user_id: str, citations:
     }
     data, count = client.table("messages").insert(message_data).execute()
     return data[1][0] if len(data[1]) > 0 else data[1]
+
+def delete_chat(chat_id: str, user_id: str):
+    client = get_db()
+    client.table("chats").delete().eq("id", chat_id).eq("user_id", user_id).execute()

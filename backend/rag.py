@@ -16,7 +16,7 @@ else:
 
 def get_embeddings_batch(texts: List[str], is_query: bool = False) -> List[List[float]]:
     """
-    Generates vector embeddings for a list of texts using Gemini's text-embedding-001.
+    Generates vector embeddings for a list of texts using Gemini's text-embedding-004.
     """
     if not GEMINI_API_KEY:
         raise RuntimeError("Gemini API key is not configured. Set GEMINI_API_KEY.")
@@ -42,7 +42,7 @@ def query_vector_store(query_text: str, filter_document_ids: Optional[List[str]]
     
     query_vector = query_embeddings[0]
     
-    # 2. Call Supabase RPC (Remote Procedure Call).
+    # 2. Call Supabase RPC
     client = get_db()
     # If filter_document_ids is empty list, set to None so we search all docs
     doc_ids_filter = filter_document_ids if filter_document_ids else None
@@ -119,7 +119,7 @@ Answer the question now:"""
         raise RuntimeError("Gemini API key is not configured. Set GEMINI_API_KEY.")
         
     model = genai.GenerativeModel(
-        model_name="gemini-2.5-flash",
+        model_name="models/gemini-2.5-flash-lite",
         system_instruction=system_instruction
     )
     

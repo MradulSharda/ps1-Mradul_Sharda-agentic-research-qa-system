@@ -18,11 +18,12 @@ from database import (
     get_chats,
     get_chat_messages,
     save_message,
+    delete_chat,
     get_db
 )
 from rag import get_embeddings_batch, generate_rag_answer
 
-app = FastAPI(title="Premium RAG Application API")
+app = FastAPI(title="Application API")
 
 # Configure CORS so Next.js frontend can connect
 app.add_middleware(
@@ -223,6 +224,17 @@ def list_chats(user_id: str = Depends(get_current_user)):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.delete("/api/chats/{chat_id}")
+def remove_chat(chat_id: str, user_id: str = Depends(get_current_user)):
+    """
+    Deletes the chat session and all cascading messages if owned by the user.
+    """
+    try:
+        delete_chat(chat_id, user_id)
+        return {"success": True, "message": "Chat deleted successfully."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.get("/api/chats/{chat_id}/messages")
 def get_messages(chat_id: str, user_id: str = Depends(get_current_user)):
     """
@@ -278,6 +290,69 @@ def post_message(
     except Exception as e:
         print(f"Error handling message: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/research")
+async def run_research(
+    topic: str,
+    tavily_key: Optional[str] = None,
+    user_id: str = Depends(get_current_user)
+):
+    """
+    Spawns the LangGraph autonomous research agent to search, scrape, and synthesize
+    a report, streaming log events in real-time to the frontend.
+    """
+    from research_agent import graph
+    import json
+    from fastapi.responses import StreamingResponse
+
+    async def event_generator():
+        try:
+            # Prepare initial state
+            initial_state = {
+                "topic": topic,
+                "user_id": user_id,
+                "tavily_key": tavily_key or "",
+                "queries": [],
+                "urls": [],
+                "scraped_content": [],
+                "report_markdown": "",
+                "log_messages": [],
+                "doc_id": "",
+                "total_pages": 0
+            }
+            
+            final_report = ""
+            final_doc_id = ""
+            final_total_pages = 0
+            
+            # Execute the LangGraph workflow step by step
+            # Since graph.stream runs synchronously, we yield logs to the client
+            for event in graph.stream(initial_state):
+                for node_name, state_update in event.items():
+                    if "log_messages" in state_update:
+                        for log in state_update["log_messages"]:
+                            yield f"data: {json.dumps({'type': 'log', 'message': log})}\n\n"
+                    if "report_markdown" in state_update:
+                        final_report = state_update["report_markdown"]
+                    if "doc_id" in state_update:
+                        final_doc_id = state_update["doc_id"]
+                    if "total_pages" in state_update:
+                        final_total_pages = state_update["total_pages"]
+            
+            # Send success completion message
+            success_payload = {
+                "type": "success",
+                "doc_id": final_doc_id,
+                "report_markdown": final_report,
+                "total_pages": final_total_pages
+            }
+            yield f"data: {json.dumps(success_payload)}\n\n"
+            
+        except Exception as e:
+            print(f"Error in research agent stream: {str(e)}")
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 if __name__ == "__main__":
     port = int(os.getenv("PORT", 8000))

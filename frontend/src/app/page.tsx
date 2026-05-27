@@ -745,7 +745,7 @@ export default function Workspace() {
               <Sparkles className="w-6 h-6 text-white" />
             </div>
             <h1 className="text-xl font-bold tracking-wider bg-clip-text text-transparent bg-gradient-to-r from-white via-zinc-200 to-zinc-400 mt-2">
-              AURA RAG WORKSPACE
+              RETRIEVAL RESEARCH COPILOT
             </h1>
             <p className="text-xs text-zinc-500 uppercase tracking-widest font-semibold leading-none">
               Welcome back
@@ -849,7 +849,7 @@ export default function Workspace() {
             </div>
             <div>
               <h1 className="text-sm font-bold tracking-wider bg-clip-text text-transparent bg-gradient-to-r from-white via-zinc-200 to-zinc-400">
-                AURA RAG
+                RETRIEVAL RESEARCH
               </h1>
               <p className="text-[10px] text-zinc-500 font-semibold uppercase tracking-wider">
                 Workspace Copilot
