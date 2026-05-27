@@ -25,6 +25,9 @@ build/
 # Pytest
 .pytest_cache/
 
+# notes
+notes/
+
 # Coverage
 .coverage
 htmlcov/

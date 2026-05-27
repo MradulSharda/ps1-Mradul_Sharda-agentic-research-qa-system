@@ -42,7 +42,7 @@ def query_vector_store(query_text: str, filter_document_ids: Optional[List[str]]
     
     query_vector = query_embeddings[0]
     
-    # 2. Call Supabase RPC
+    # 2. Call Supabase RPC (Remote Procedure Call).
     client = get_db()
     # If filter_document_ids is empty list, set to None so we search all docs
     doc_ids_filter = filter_document_ids if filter_document_ids else None
