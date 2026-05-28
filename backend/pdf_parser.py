@@ -33,8 +33,10 @@ def extract_pdf_chunks(file_bytes: bytes, chunk_size: int = 800, overlap: int = 
             continue
             
         # Clean up whitespace and normalise spacing
-        text = " ".join(text.split())
-        
+        text = " ".join(text.split()).strip()
+        if not text:
+            continue
+            
         if len(text) <= chunk_size:
             all_chunks.append({
                 "content": text,
@@ -64,4 +66,5 @@ def extract_pdf_chunks(file_bytes: bytes, chunk_size: int = 800, overlap: int = 
                     
                 start += (chunk_size - overlap)
                 
-    return all_chunks
+    # Filter out any whitespace-only chunks to prevent API errors
+    return [c for c in all_chunks if c["content"].strip()]

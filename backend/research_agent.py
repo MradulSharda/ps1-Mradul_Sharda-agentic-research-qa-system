@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from langgraph.graph import StateGraph, END
 import google.generativeai as genai
 
-from database import save_document, save_document_chunks
+from database import save_document, save_document_chunks, get_db
 from rag import get_embeddings_batch
 from pdf_generator import generate_pdf_from_markdown
 
@@ -241,6 +241,24 @@ def ingester_node(state: ResearchState) -> Dict[str, Any]:
         new_pdf_path = upload_dir / f"{db_doc_id}.pdf"
         pdf_path.rename(new_pdf_path)
         doc_id = db_doc_id
+        
+    # Upload final PDF to Supabase Storage
+    try:
+        final_pdf_path = upload_dir / f"{doc_id}.pdf"
+        client = get_db()
+        try:
+            client.storage.create_bucket("pdfs", options={"public": False})
+        except Exception:
+            pass
+        with open(final_pdf_path, "rb") as f:
+            client.storage.from_("pdfs").upload(
+                path=f"{doc_id}.pdf",
+                file=f,
+                file_options={"content-type": "application/pdf"}
+            )
+        log_messages.append(f"[Ingester] Saved report PDF to Supabase Storage.")
+    except Exception as upload_err:
+        log_messages.append(f"[Ingester] Warning: Failed to upload report PDF to Supabase Storage: {str(upload_err)}")
         
     # 3. Chunk and Embed the markdown content
     log_messages.append(f"[Ingester] Indexing document chunks and generating vector embeddings...")

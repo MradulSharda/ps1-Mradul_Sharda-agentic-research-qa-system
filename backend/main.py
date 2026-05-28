@@ -2,7 +2,7 @@ import os
 import uvicorn
 import shutil
 from pathlib import Path
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Header, Depends, Query
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Header, Depends, Query, Response
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -23,7 +23,7 @@ from database import (
 )
 from rag import get_embeddings_batch, generate_rag_answer
 
-app = FastAPI(title="Application API")
+app = FastAPI(title="Premium RAG Application API")
 
 # Configure CORS so Next.js frontend can connect
 app.add_middleware(
@@ -112,10 +112,29 @@ async def upload_document(
         document = save_document(name=file.filename, total_pages=total_pages, user_id=user_id)
         document_id = document["id"]
         
-        # Save file locally for split-screen PDF preview in the frontend
+        # Save file locally for split-screen PDF preview (optional/local backup)
         file_path = UPLOAD_DIR / f"{document_id}.pdf"
-        with open(file_path, "wb") as buffer:
-            buffer.write(file_bytes)
+        try:
+            with open(file_path, "wb") as buffer:
+                buffer.write(file_bytes)
+        except Exception:
+            pass
+
+        # Upload file to Supabase Storage pdfs bucket
+        try:
+            client = get_db()
+            try:
+                client.storage.create_bucket("pdfs", options={"public": False})
+            except Exception:
+                pass
+            with open(file_path, "rb") as f:
+                client.storage.from_("pdfs").upload(
+                    path=f"{document_id}.pdf",
+                    file=f,
+                    file_options={"content-type": "application/pdf"}
+                )
+        except Exception as upload_err:
+            print(f"Failed to upload PDF to Supabase Storage: {str(upload_err)}")
         
         # 4. Generate embeddings in batches for efficiency
         chunk_contents = [c["content"] for c in chunks]
@@ -172,11 +191,16 @@ def get_document_file(document_id: str, user_id: str = Depends(get_current_user)
         if doc_resp.data[0]["user_id"] != user_id:
             raise HTTPException(status_code=403, detail="Unauthorized: Access denied to this document file.")
             
-        file_path = UPLOAD_DIR / f"{document_id}.pdf"
-        if not file_path.exists():
-            raise HTTPException(status_code=404, detail="PDF file not found on disk.")
-            
-        return FileResponse(file_path, media_type="application/pdf")
+        # Try downloading from Supabase Storage pdfs bucket
+        try:
+            pdf_bytes = client.storage.from_("pdfs").download(f"{document_id}.pdf")
+            return Response(content=pdf_bytes, media_type="application/pdf")
+        except Exception as se:
+            print(f"Supabase Storage download failed, checking local backup: {str(se)}")
+            file_path = UPLOAD_DIR / f"{document_id}.pdf"
+            if not file_path.exists():
+                raise HTTPException(status_code=404, detail="PDF file not found in cloud or local storage.")
+            return FileResponse(file_path, media_type="application/pdf")
     except HTTPException:
         raise
     except Exception as e:
@@ -190,6 +214,14 @@ def remove_document(document_id: str, user_id: str = Depends(get_current_user)):
     try:
         # Delete helper enforces user_id check in DB
         delete_document(document_id, user_id)
+        
+        # Delete from Supabase Storage
+        try:
+            client = get_db()
+            client.storage.from_("pdfs").remove(f"{document_id}.pdf")
+        except Exception as se:
+            print(f"Failed to delete from Supabase Storage: {str(se)}")
+            
         # Delete local file if it exists
         file_path = UPLOAD_DIR / f"{document_id}.pdf"
         if file_path.exists():

@@ -727,7 +727,7 @@ export default function Workspace() {
         <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-indigo-950/15 blur-[120px]" />
         <div className="flex flex-col items-center gap-3 z-10">
           <Loader2 className="w-10 h-10 text-violet-500 animate-spin" />
-          <p className="text-sm font-semibold tracking-wider animate-pulse text-zinc-400">Loading Aura Workspace...</p>
+          <p className="text-sm font-semibold tracking-wider animate-pulse text-zinc-400">Loading RetrievalResearchCopilot...</p>
         </div>
       </div>
     );
@@ -748,7 +748,7 @@ export default function Workspace() {
               RETRIEVAL RESEARCH COPILOT
             </h1>
             <p className="text-xs text-zinc-500 uppercase tracking-widest font-semibold leading-none">
-              Welcome back
+              Welcome
             </p>
           </div>
 
