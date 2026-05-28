@@ -343,7 +343,7 @@ async def run_research(
             initial_state = {
                 "topic": topic,
                 "user_id": user_id,
-                "tavily_key": tavily_key or "",
+                "tavily_key": tavily_key or os.getenv("TAVILY_API_KEY") or "",
                 "queries": [],
                 "urls": [],
                 "scraped_content": [],
