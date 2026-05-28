@@ -15,9 +15,8 @@ An AI-powered workspace for deep research and document-based Q&A using Retrieval
 - Retrieve accurate answers with semantic search
 
 ### Interactive Citations
-- Inline page-level citations for every response
+- page-level citations for every response
 - Open cited pages directly in the built-in PDF viewer
-- Side-by-side reading and chatting experience
 
 ### Autonomous Research Agent
 - Generate detailed research reports from a topic prompt

@@ -320,8 +320,14 @@ def post_message(
     except PermissionError as pe:
         raise HTTPException(status_code=403, detail=str(pe))
     except Exception as e:
-        print(f"Error handling message: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        err_msg = str(e)
+        print(f"Error handling message: {err_msg}")
+        if "429" in err_msg or "quota" in err_msg.lower() or "resourceexhausted" in err_msg.lower():
+            raise HTTPException(
+                status_code=429,
+                detail="Gemini API rate limit exceeded. Please wait a few seconds and try again."
+            )
+        raise HTTPException(status_code=500, detail=err_msg)
 
 @app.get("/api/research")
 async def run_research(
@@ -381,8 +387,13 @@ async def run_research(
             yield f"data: {json.dumps(success_payload)}\n\n"
             
         except Exception as e:
-            print(f"Error in research agent stream: {str(e)}")
-            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+            err_msg = str(e)
+            print(f"Error in research agent stream: {err_msg}")
+            if "429" in err_msg or "quota" in err_msg.lower() or "resourceexhausted" in err_msg.lower():
+                friendly_msg = "Gemini API rate limit exceeded. Please wait a minute and try again."
+                yield f"data: {json.dumps({'type': 'error', 'message': friendly_msg})}\n\n"
+            else:
+                yield f"data: {json.dumps({'type': 'error', 'message': err_msg})}\n\n"
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 

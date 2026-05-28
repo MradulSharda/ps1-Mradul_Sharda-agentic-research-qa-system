@@ -621,7 +621,7 @@ export default function Workspace() {
                     title={matchedCitation.snippet || `Jump to ${finalDocName} Page ${pageNum}`}
                   >
                     <FileText className="w-3.5 h-3.5 mr-1" />
-                    {num}
+                    {pageNum}
                   </button>
                 );
               } else {
@@ -1237,7 +1237,7 @@ export default function Workspace() {
               </form>
               <div className="text-center mt-2.5">
                 <p className="text-[10px] text-zinc-600 font-medium uppercase tracking-wider">
-                  Powered by Gemini 1.5 Flash • Vector Matching with pgvector
+                  Powered by Gemini 2.5 Flash Lite • Vector Matching with pgvector
                 </p>
               </div>
             </div>
