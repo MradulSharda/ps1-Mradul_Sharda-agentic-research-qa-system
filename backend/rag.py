@@ -69,6 +69,31 @@ def query_vector_store(query_text: str, filter_document_ids: Optional[List[str]]
         
     return chunks
 
+def generate_content_with_fallback(prompt: str, system_instruction: str = None) -> str:
+    models_to_try = [
+        "models/gemini-2.5-flash-lite",
+        "models/gemini-3.1-flash-lite",
+        "models/gemini-2.0-flash"
+    ]
+    
+    last_exception = None
+    for model_name in models_to_try:
+        try:
+            model = genai.GenerativeModel(
+                model_name=model_name,
+                system_instruction=system_instruction
+            )
+            response = model.generate_content(prompt)
+            return response.text
+        except Exception as e:
+            last_exception = e
+            err_msg = str(e)
+            if "429" in err_msg or "quota" in err_msg.lower() or "resourceexhausted" in err_msg.lower():
+                print(f"{model_name} rate limit hit, trying next fallback: {e}")
+                continue
+            raise e
+    raise last_exception
+
 def generate_rag_answer(query_text: str, chat_history: List[Dict[str, Any]], filter_document_ids: Optional[List[str]] = None) -> Dict[str, Any]:
     """
     Performs RAG: retrieves relevant chunks, constructs prompt, and queries Gemini LLM.
@@ -118,13 +143,7 @@ Answer the question now:"""
     if not GEMINI_API_KEY:
         raise RuntimeError("Gemini API key is not configured. Set GEMINI_API_KEY.")
         
-    model = genai.GenerativeModel(
-        model_name="models/gemini-2.5-flash-lite",
-        system_instruction=system_instruction
-    )
-    
-    response = model.generate_content(prompt)
-    answer_text = response.text
+    answer_text = generate_content_with_fallback(prompt, system_instruction=system_instruction)
     
     return {
         "answer": answer_text,

@@ -49,11 +49,65 @@ interface Citation {
 
 interface Message {
   id: string;
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "error";
   content: string;
   citations: Citation[];
   created_at: string;
 }
+
+const findBestCitationMatch = (citations: Citation[], docNameInText: string): Citation | null => {
+  const clean = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const target = clean(docNameInText);
+  if (!target) return null;
+
+  // 1. Try exact match
+  let match = citations.find(c => clean(c.document_name) === target);
+  if (match) return match;
+
+  // 2. Try match where target is a sub-word of document_name or vice-versa, prioritizing closest length
+  const candidates = citations.filter(c => {
+    const cName = clean(c.document_name);
+    return cName.includes(target) || target.includes(cName);
+  });
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => {
+      const lenA = Math.abs(clean(a.document_name).length - target.length);
+      const lenB = Math.abs(clean(b.document_name).length - target.length);
+      return lenA - lenB;
+    });
+    return candidates[0];
+  }
+
+  return null;
+};
+
+const findBestDocumentMatch = (docs: Document[], docNameInText: string): Document | null => {
+  const clean = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const target = clean(docNameInText);
+  if (!target) return null;
+
+  // 1. Try exact match
+  let match = docs.find(d => clean(d.name) === target);
+  if (match) return match;
+
+  // 2. Try match where target is a sub-word of document_name or vice-versa, prioritizing closest length
+  const candidates = docs.filter(d => {
+    const dName = clean(d.name);
+    return dName.includes(target) || target.includes(dName);
+  });
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => {
+      const lenA = Math.abs(clean(a.name).length - target.length);
+      const lenB = Math.abs(clean(b.name).length - target.length);
+      return lenA - lenB;
+    });
+    return candidates[0];
+  }
+
+  return null;
+};
 
 export default function Workspace() {
   // Auth States
@@ -94,7 +148,7 @@ export default function Workspace() {
   // Research Agent States
   const [workspaceMode, setWorkspaceMode] = useState<"chat" | "research">("chat");
   const [researchTopic, setResearchTopic] = useState("");
-  const [tavilyKey, setTavilyKey] = useState("");
+  const [activeEngine, setActiveEngine] = useState<"Tavily Search" | "DuckDuckGo (Free)">("Tavily Search");
   const [researchLogs, setResearchLogs] = useState<string[]>([]);
   const [isResearching, setIsResearching] = useState(false);
   const [completedReport, setCompletedReport] = useState<{
@@ -174,10 +228,11 @@ export default function Workspace() {
     if (!researchTopic.trim() || isResearching) return;
 
     setIsResearching(true);
+    setActiveEngine("Tavily Search"); // Reset to default preferred engine
     setResearchLogs(["[Agent] Spawning research process..."]);
     setCompletedReport(null);
 
-    const url = `${API_BASE_URL}/api/research?topic=${encodeURIComponent(researchTopic)}&tavily_key=${encodeURIComponent(tavilyKey)}&token=${sessionToken}`;
+    const url = `${API_BASE_URL}/api/research?topic=${encodeURIComponent(researchTopic)}&token=${sessionToken}`;
     const eventSource = new EventSource(url);
 
     eventSource.onmessage = (event) => {
@@ -185,6 +240,13 @@ export default function Workspace() {
         const data = JSON.parse(event.data);
         if (data.type === "log") {
           setResearchLogs(prev => [...prev, data.message]);
+          
+          // Parse the engine from logs dynamically
+          if (data.message.includes("Active Engine: Tavily Search")) {
+            setActiveEngine("Tavily Search");
+          } else if (data.message.includes("Active Engine: DuckDuckGo")) {
+            setActiveEngine("DuckDuckGo (Free)");
+          }
         } else if (data.type === "success") {
           setResearchLogs(prev => [...prev, `[Success] Research complete! Report saved successfully.`]);
           setCompletedReport({
@@ -363,11 +425,35 @@ export default function Workspace() {
         const reply = await res.json();
         fetchMessages(currentChatId);
       } else {
-        console.error("Failed to send message to API");
+        let errorMsg = "Failed to send message to API";
+        try {
+          const errorData = await res.json();
+          if (errorData?.detail) {
+            errorMsg = errorData.detail;
+          }
+        } catch (_) {}
+        
+        // Add error message to feed instead of console.error crash
+        const tempErrorMsg: Message = {
+          id: Math.random().toString(),
+          role: "error",
+          content: errorMsg,
+          citations: [],
+          created_at: new Date().toISOString()
+        };
+        setMessages(prev => [...prev, tempErrorMsg]);
         setIsSending(false);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error sending message:", err);
+      const tempErrorMsg: Message = {
+        id: Math.random().toString(),
+        role: "error",
+        content: err?.message || "Lost connection to the server. Please check your network and try again.",
+        citations: [],
+        created_at: new Date().toISOString()
+      };
+      setMessages(prev => [...prev, tempErrorMsg]);
       setIsSending(false);
     } finally {
       setIsSending(false);
@@ -519,12 +605,7 @@ export default function Workspace() {
     // If no direct ID was passed, look it up in local documents matching the name
     let finalDocId = docId;
     if (!finalDocId) {
-      const cleanName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const cleanDocName = cleanName(docName);
-      const found = documents.find(
-        d => cleanName(d.name).includes(cleanDocName) || 
-             cleanDocName.includes(cleanName(d.name))
-      );
+      const found = findBestDocumentMatch(documents, docName);
       if (found) finalDocId = found.id;
     }
     
@@ -557,48 +638,11 @@ export default function Workspace() {
           // Even indices are plain text
           inlineElements.push(<span key={`${lineKey}-txt-${i}`}>{part}</span>);
         } else {
-          // Odd indices are bracketed items like [something]
-          const detailedMatch = part.match(/^\[([^\]]+?),?\s*(?:Page|Pg|p\.)\s*:?\s*(\d+)\]$/i);
-          const simpleMatch = part.match(/^\[([0-9,\s,]+)\]$/);
+          // Odd indices are bracketed text like [something]
+          const innerText = part.slice(1, -1).trim();
+          const simpleMatch = innerText.match(/^([0-9,\s,]+)$/);
 
-          if (detailedMatch) {
-            const docNameInText = detailedMatch[1];
-            const pageNum = parseInt(detailedMatch[2] || "1");
-            
-            const cleanName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
-            const cleanDocNameInText = cleanName(docNameInText);
-            
-            const matchedCitation = citations.find(
-              c => cleanName(c.document_name).includes(cleanDocNameInText) || 
-                   cleanDocNameInText.includes(cleanName(c.document_name))
-            );
-            
-            let docId = matchedCitation?.document_id || "";
-            let finalDocName = matchedCitation?.document_name || docNameInText;
-            
-            if (!docId) {
-              const found = documents.find(
-                d => cleanName(d.name).includes(cleanDocNameInText) || 
-                     cleanDocNameInText.includes(cleanName(d.name))
-              );
-              if (found) {
-                docId = found.id;
-                finalDocName = found.name;
-              }
-            }
-
-            inlineElements.push(
-              <button
-                key={`${lineKey}-cite-det-${i}`}
-                onClick={() => openPdfViewer(docId, finalDocName, pageNum)}
-                className="inline-flex items-center mx-1 px-2 py-0.5 rounded text-xs font-semibold bg-violet-950/80 hover:bg-violet-900 border border-violet-800/40 text-violet-300 cursor-pointer transition-all shadow-sm transform hover:scale-105 active:scale-95"
-                title={matchedCitation?.snippet || `Jump to ${finalDocName} Page ${pageNum}`}
-              >
-                <FileText className="w-3.5 h-3.5 mr-1" />
-                {pageNum}
-              </button>
-            );
-          } else if (simpleMatch) {
+          if (simpleMatch) {
             const nums = simpleMatch[1].split(",");
             const buttons: React.ReactNode[] = [];
             
@@ -635,8 +679,59 @@ export default function Workspace() {
               inlineElements.push(<span key={`${lineKey}-raw-${i}`}>{part}</span>);
             }
           } else {
-            // Neither matched, render as raw bracketed text
-            inlineElements.push(<span key={`${lineKey}-raw-${i}`}>{part}</span>);
+            // Check for detailed/multi-detailed citations separated by semicolons
+            const subParts = innerText.split(";");
+            const pageButtons: React.ReactNode[] = [];
+            
+            for (let sIdx = 0; sIdx < subParts.length; sIdx++) {
+              const subPart = subParts[sIdx].trim();
+              if (!subPart) continue;
+              
+              const detailedMatch = subPart.match(/^(.+?),?\s*(?:Page|Pages|Pg|p\.|pp\.)\s*:?\s*([\d\s,\-\&and]+)$/i);
+              if (detailedMatch) {
+                const docNameInText = detailedMatch[1].trim();
+                const pagesText = detailedMatch[2] || "1";
+                const pageParts = pagesText.split(/[^\d]+/);
+                
+                // Find matching citation & document
+                const matchedCitation = findBestCitationMatch(citations, docNameInText);
+                let docId = matchedCitation?.document_id || "";
+                let finalDocName = matchedCitation?.document_name || docNameInText;
+                
+                if (!docId) {
+                  const found = findBestDocumentMatch(documents, docNameInText);
+                  if (found) {
+                    docId = found.id;
+                    finalDocName = found.name;
+                  }
+                }
+                
+                for (let pIdx = 0; pIdx < pageParts.length; pIdx++) {
+                  const pageStr = pageParts[pIdx].trim();
+                  if (!pageStr) continue;
+                  const pageNum = parseInt(pageStr);
+                  if (isNaN(pageNum)) continue;
+
+                  pageButtons.push(
+                    <button
+                      key={`${lineKey}-cite-det-${i}-${sIdx}-${pIdx}`}
+                      onClick={() => openPdfViewer(docId, finalDocName, pageNum)}
+                      className="inline-flex items-center mx-1 px-2 py-0.5 rounded text-xs font-semibold bg-violet-950/80 hover:bg-violet-900 border border-violet-800/40 text-violet-300 cursor-pointer transition-all shadow-sm transform hover:scale-105 active:scale-95"
+                      title={matchedCitation?.snippet || `Jump to ${finalDocName} Page ${pageNum}`}
+                    >
+                      <FileText className="w-3.5 h-3.5 mr-1" />
+                      {pageNum}
+                    </button>
+                  );
+                }
+              }
+            }
+            
+            if (pageButtons.length > 0) {
+              inlineElements.push(...pageButtons);
+            } else {
+              inlineElements.push(<span key={`${lineKey}-raw-${i}`}>{part}</span>);
+            }
           }
         }
       }
@@ -1162,6 +1257,16 @@ export default function Workspace() {
                 </div>
               ) : (
                 messages.map(msg => {
+                  if (msg.role === "error") {
+                    return (
+                      <div key={msg.id} className="flex justify-center my-3">
+                        <div className="bg-rose-950/20 border border-rose-800/20 text-rose-300 text-xs px-4 py-3 rounded-2xl max-w-[80%] flex items-start gap-2.5 leading-relaxed shadow-sm">
+                          <span className="text-sm mt-0.5">⚠️</span>
+                          <span className="font-medium">{msg.content}</span>
+                        </div>
+                      </div>
+                    );
+                  }
                   const isUser = msg.role === "user";
                   return (
                     <div 
@@ -1235,11 +1340,6 @@ export default function Workspace() {
                   <Send className="w-4 h-4" />
                 </button>
               </form>
-              <div className="text-center mt-2.5">
-                <p className="text-[10px] text-zinc-600 font-medium uppercase tracking-wider">
-                  Powered by Gemini 2.5 Flash Lite • Vector Matching with pgvector
-                </p>
-              </div>
             </div>
           </>
         ) : (
@@ -1266,25 +1366,11 @@ export default function Workspace() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider pl-1">Tavily API Key (Optional)</label>
-                  <input
-                    type="text"
-                    value={tavilyKey}
-                    onChange={(e) => setTavilyKey(e.target.value)}
-                    placeholder="Enter key to override ddg-search"
-                    autoComplete="off"
-                    disabled={isResearching}
-                    className="w-full bg-black/40 border border-white/5 rounded-xl py-3 px-4 text-xs text-white placeholder:text-zinc-600 focus:outline-none focus:border-violet-500 disabled:opacity-50"
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider pl-1">Status Overview</label>
-                  <div className="w-full py-3 px-4 text-xs bg-black/20 border border-white/5 rounded-xl text-zinc-400 flex items-center justify-between font-medium">
-                    <span>Engine: {tavilyKey ? "Tavily Search" : "DuckDuckGo (Free)"}</span>
-                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider pl-1">Status Overview</label>
+                <div className="w-full py-3.5 px-4 text-xs bg-black/20 border border-white/5 rounded-xl text-zinc-400 flex items-center justify-between font-medium">
+                  <span>Engine: {activeEngine}</span>
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                 </div>
               </div>
 

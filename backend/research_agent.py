@@ -32,7 +32,7 @@ class ResearchState(TypedDict):
     total_pages: int
 
 # Search and Scrape Utilities
-def search_web(query: str, max_results: int = 5, api_key: str = None) -> List[Dict[str, Any]]:
+def search_web(query: str, max_results: int = 5, api_key: str = None, log_messages: List[str] = None) -> List[Dict[str, Any]]:
     """
     Searches the web for a query. Uses Tavily Search API if a key is provided,
     otherwise falls back to free DuckDuckGo Search.
@@ -52,11 +52,21 @@ def search_web(query: str, max_results: int = 5, api_key: str = None) -> List[Di
             res = httpx.post("https://api.tavily.com/search", json=payload, headers=headers, timeout=15.0)
             if res.status_code == 200:
                 data = res.json()
+                if log_messages is not None and not any("Active Engine:" in l for l in log_messages):
+                    log_messages.append("[Searcher] Active Engine: Tavily Search")
                 return [{"title": r.get("title", ""), "url": r.get("url", ""), "content": r.get("content", "")} for r in data.get("results", [])]
+            else:
+                if log_messages is not None and not any("Active Engine:" in l for l in log_messages):
+                    log_messages.append(f"[Searcher] Active Engine: DuckDuckGo (Free) [Tavily status: {res.status_code}]")
         except Exception as e:
+            if log_messages is not None and not any("Active Engine:" in l for l in log_messages):
+                log_messages.append(f"[Searcher] Active Engine: DuckDuckGo (Free) [Tavily failed: {str(e)}]")
             print(f"Tavily search failed, falling back to DDG: {e}")
             
     # Keyless Fallback using duckduckgo-search
+    if log_messages is not None and not any("Active Engine:" in l for l in log_messages):
+        log_messages.append("[Searcher] Active Engine: DuckDuckGo (Free)")
+        
     try:
         from duckduckgo_search import DDGS
         with DDGS() as ddgs:
@@ -90,6 +100,35 @@ def scrape_url(url: str) -> str:
         print(f"Error scraping {url}: {e}")
     return ""
 
+def generate_content_with_fallback(prompt: str, system_instruction: str = None, log_messages: List[str] = None) -> str:
+    models_to_try = [
+        "models/gemini-2.5-flash-lite",
+        "models/gemini-3.1-flash-lite",
+        "models/gemini-2.0-flash"
+    ]
+    
+    last_exception = None
+    for idx, model_name in enumerate(models_to_try):
+        try:
+            model = genai.GenerativeModel(
+                model_name=model_name,
+                system_instruction=system_instruction
+            )
+            response = model.generate_content(prompt)
+            return response.text
+        except Exception as e:
+            last_exception = e
+            err_msg = str(e)
+            if "429" in err_msg or "quota" in err_msg.lower() or "resourceexhausted" in err_msg.lower():
+                if idx < len(models_to_try) - 1:
+                    next_model = models_to_try[idx + 1]
+                    if log_messages is not None:
+                        log_messages.append(f"[Model] {model_name} limit hit. Falling back to {next_model}...")
+                    print(f"{model_name} rate limit hit, trying next fallback {next_model}: {e}")
+                    continue
+            raise e
+    raise last_exception
+
 # Graph Node Implementations
 def planner_node(state: ResearchState) -> Dict[str, Any]:
     topic = state["topic"]
@@ -101,10 +140,7 @@ Return your answer as a JSON list of strings, for example:
 ["query 1", "query 2", "query 3"]
 Do not return any markdown formatting (like ```json or ```), just return the raw JSON list directly."""
     
-    model = genai.GenerativeModel("models/gemini-2.5-flash-lite")
-    response = model.generate_content(prompt)
-    
-    text = response.text.strip()
+    text = generate_content_with_fallback(prompt, log_messages=log_messages).strip()
     # Strip potential markdown code block wrappers
     if text.startswith("```"):
         lines = text.split("\n")
@@ -137,7 +173,7 @@ def searcher_node(state: ResearchState) -> Dict[str, Any]:
     
     for q in queries:
         log_messages.append(f"[Searcher] Searching for: \"{q}\"")
-        results = search_web(q, max_results=3, api_key=tavily_key)
+        results = search_web(q, max_results=3, api_key=tavily_key, log_messages=log_messages)
         for r in results:
             url = r.get("url")
             if url and url not in urls:
@@ -196,10 +232,7 @@ Your report must be structured in clean Markdown, using headings (#, ##, ###), b
 
 Ensure the report is highly detailed, formal, and objective. Avoid brief summaries; provide deep analysis. Do not include markdown code block wraps (like ```markdown) at the beginning or end of your output, just output the raw markdown text directly."""
 
-    model = genai.GenerativeModel("models/gemini-2.5-flash-lite")
-    response = model.generate_content(prompt)
-    
-    report_markdown = response.text.strip()
+    report_markdown = generate_content_with_fallback(prompt, log_messages=log_messages).strip()
     log_messages.append("[Synthesizer] Drafted comprehensive research report successfully.")
     
     return {
